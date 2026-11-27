@@ -1,0 +1,6 @@
+.dotnet-home/
+.codex-attachments/
+examples/screenshot.png
+examples/status.png
+**/bin/
+**/obj/
