@@ -1,5 +1,6 @@
 .dotnet-home/
 .codex-attachments/
+installer/artifacts/
 examples/screenshot.png
 examples/status.png
 **/bin/
