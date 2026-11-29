@@ -4,6 +4,8 @@ using System.IO;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Application = System.Windows.Application;
+using OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 
 namespace MyMediaWallpaper;
 
@@ -17,6 +19,8 @@ public partial class MainWindow : Window
     private GlobalHotkey? hotkey;
     private bool muted = true;
     private bool poolReady;
+    private bool initialized;
+    private bool exiting;
 
     public MainWindow()
     {
@@ -25,11 +29,34 @@ public partial class MainWindow : Window
         Loaded += (_, _) => LoadPool();
     }
 
+    internal void InitializeHidden() => LoadPool();
+
+    internal void CloseForExit()
+    {
+        exiting = true;
+        Close();
+    }
+
+    private void ShowError(string message)
+    {
+        StatusText.Text = message;
+        if (Application.Current is App app) app.NotifyError(message);
+    }
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        try { hotkey = new GlobalHotkey((HwndSource)PresentationSource.FromVisual(this), ToggleMute); }
-        catch (Exception ex) { HotkeyText.Text = "Не удалось зарегистрировать Ctrl+Alt+M: " + ex.Message; }
+        try
+        {
+            var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)
+                ?? throw new InvalidOperationException("Не удалось получить окно для горячей клавиши.");
+            hotkey = new GlobalHotkey(source, ToggleMute);
+        }
+        catch (Exception ex)
+        {
+            HotkeyText.Text = "Не удалось зарегистрировать Ctrl+Alt+M: " + ex.Message;
+            if (Application.Current is App app) app.NotifyError(HotkeyText.Text);
+        }
     }
 
     private void ToggleMute()
@@ -41,17 +68,20 @@ public partial class MainWindow : Window
 
     private void LoadPool()
     {
+        if (initialized) return;
+        initialized = true;
         try
         {
             pool.Load();
             poolReady = true;
             RefreshList();
             if (pool.Files.Count > 0) StartRandom();
+            else if (!IsVisible && Application.Current is App app) app.NotifyError("Добавьте видео в список через меню значка в трее.");
         }
         catch (Exception ex)
         {
             AddButton.IsEnabled = RemoveButton.IsEnabled = false;
-            StatusText.Text = "Не удалось загрузить список видео. Он не будет перезаписан: " + ex.Message;
+            ShowError("Не удалось загрузить список видео. Он не будет перезаписан: " + ex.Message);
         }
     }
 
@@ -105,7 +135,7 @@ public partial class MainWindow : Window
         candidates = new Queue<string>(pool.AvailableInRandomOrder());
         if (candidates.Count == 0)
         {
-            StatusText.Text = pool.Files.Count == 0 ? "Добавьте видео в список." : "Файлы из списка недоступны. Проверьте их расположение.";
+            ShowError(pool.Files.Count == 0 ? "Добавьте видео в список." : "Файлы из списка недоступны. Проверьте их расположение.");
             return;
         }
         StopPlayback();
@@ -115,7 +145,7 @@ public partial class MainWindow : Window
     private void PlayNext()
     {
         while (candidates.Count > 0 && (!pool.Files.Contains(candidates.Peek()) || !File.Exists(candidates.Peek()))) candidates.Dequeue();
-        if (candidates.Count == 0) { StatusText.Text = "Не удалось воспроизвести доступные видео из списка."; return; }
+        if (candidates.Count == 0) { ShowError("Не удалось воспроизвести доступные видео из списка."); return; }
         var path = candidates.Dequeue();
         var candidate = new WallpaperWindow();
         candidate.Opened += () =>
@@ -141,7 +171,7 @@ public partial class MainWindow : Window
         {
             if (wallpaper == candidate) StopPlayback(); else candidate.Close();
             candidates.Clear();
-            StatusText.Text = "Ошибка запуска видеообоев: " + ex.Message;
+            ShowError("Ошибка запуска видеообоев: " + ex.Message);
             return;
         }
         try
@@ -178,7 +208,14 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
-        if (!e.Cancel) { hotkey?.Dispose(); hotkey = null; }
+        if (e.Cancel) return;
+        if (!exiting)
+        {
+            e.Cancel = true;
+            Hide();
+            return;
+        }
+        hotkey?.Dispose(); hotkey = null;
     }
     protected override void OnClosed(EventArgs e) { candidates.Clear(); StopPlayback(); base.OnClosed(e); }
 }
